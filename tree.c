@@ -73,8 +73,47 @@ int tree_serialize(const Tree *tree, void **data_out, size_t *len_out) {
     return 0;
 }
 
+// Recursive helper: build tree from index entries at a given prefix level
+static int write_tree_recursive(IndexEntry **entries, int count, const char *prefix, ObjectID *id_out) {
+    Tree tree;
+    tree.count = 0;
+    size_t prefix_len = strlen(prefix);
+    int i = 0;
+
+    while (i < count) {
+        const char *rel_path = entries[i]->path + prefix_len;
+        const char *slash = strchr(rel_path, '/');
+
+        if (slash == NULL) {
+            // File at current level — add as blob
+            TreeEntry *te = &tree.entries[tree.count++];
+            te->mode = entries[i]->mode;
+            te->hash = entries[i]->hash;
+            strncpy(te->name, rel_path, sizeof(te->name) - 1);
+            te->name[sizeof(te->name) - 1] = '\0';
+            i++;
+        } else {
+            // TODO: Handle subdirectories
+            i++;
+        }
+    }
+
+    void *tree_data;
+    size_t tree_len;
+    if (tree_serialize(&tree, &tree_data, &tree_len) != 0) return -1;
+    int rc = object_write(OBJ_TREE, tree_data, tree_len, id_out);
+    free(tree_data);
+    return rc;
+}
+
+static int compare_index_entries(const void *a, const void *b) {
+    const IndexEntry *ea = *(const IndexEntry **)a;
+    const IndexEntry *eb = *(const IndexEntry **)b;
+    return strcmp(ea->path, eb->path);
+}
+
 int tree_from_index(ObjectID *id_out) {
-    // TODO: Implement recursive tree building
+    // TODO: Load index and call recursive helper
     (void)id_out;
     return -1;
 }
