@@ -73,7 +73,6 @@ int tree_serialize(const Tree *tree, void **data_out, size_t *len_out) {
     return 0;
 }
 
-// Recursive helper: build tree from index entries at a given prefix level
 static int write_tree_recursive(IndexEntry **entries, int count, const char *prefix, ObjectID *id_out) {
     Tree tree;
     tree.count = 0;
@@ -85,7 +84,6 @@ static int write_tree_recursive(IndexEntry **entries, int count, const char *pre
         const char *slash = strchr(rel_path, '/');
 
         if (slash == NULL) {
-            // File at current level — add as blob
             TreeEntry *te = &tree.entries[tree.count++];
             te->mode = entries[i]->mode;
             te->hash = entries[i]->hash;
@@ -93,8 +91,30 @@ static int write_tree_recursive(IndexEntry **entries, int count, const char *pre
             te->name[sizeof(te->name) - 1] = '\0';
             i++;
         } else {
-            // TODO: Handle subdirectories
-            i++;
+            // Subdirectory: gather all entries with same dir prefix and recurse
+            size_t dir_name_len = slash - rel_path;
+            char dir_name[256];
+            if (dir_name_len >= sizeof(dir_name)) return -1;
+            memcpy(dir_name, rel_path, dir_name_len);
+            dir_name[dir_name_len] = '\0';
+
+            char new_prefix[512];
+            snprintf(new_prefix, sizeof(new_prefix), "%s%s/", prefix, dir_name);
+            size_t new_prefix_len = strlen(new_prefix);
+
+            int sub_start = i;
+            while (i < count && strncmp(entries[i]->path, new_prefix, new_prefix_len) == 0) i++;
+            int sub_count = i - sub_start;
+
+            ObjectID subtree_id;
+            if (write_tree_recursive(entries + sub_start, sub_count, new_prefix, &subtree_id) != 0)
+                return -1;
+
+            TreeEntry *te = &tree.entries[tree.count++];
+            te->mode = MODE_DIR;
+            te->hash = subtree_id;
+            strncpy(te->name, dir_name, sizeof(te->name) - 1);
+            te->name[sizeof(te->name) - 1] = '\0';
         }
     }
 
@@ -113,7 +133,7 @@ static int compare_index_entries(const void *a, const void *b) {
 }
 
 int tree_from_index(ObjectID *id_out) {
-    // TODO: Load index and call recursive helper
+    // TODO: Load index and invoke recursive builder
     (void)id_out;
     return -1;
 }
