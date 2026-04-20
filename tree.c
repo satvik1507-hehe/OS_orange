@@ -91,7 +91,6 @@ static int write_tree_recursive(IndexEntry **entries, int count, const char *pre
             te->name[sizeof(te->name) - 1] = '\0';
             i++;
         } else {
-            // Subdirectory: gather all entries with same dir prefix and recurse
             size_t dir_name_len = slash - rel_path;
             char dir_name[256];
             if (dir_name_len >= sizeof(dir_name)) return -1;
@@ -104,10 +103,9 @@ static int write_tree_recursive(IndexEntry **entries, int count, const char *pre
 
             int sub_start = i;
             while (i < count && strncmp(entries[i]->path, new_prefix, new_prefix_len) == 0) i++;
-            int sub_count = i - sub_start;
 
             ObjectID subtree_id;
-            if (write_tree_recursive(entries + sub_start, sub_count, new_prefix, &subtree_id) != 0)
+            if (write_tree_recursive(entries + sub_start, i - sub_start, new_prefix, &subtree_id) != 0)
                 return -1;
 
             TreeEntry *te = &tree.entries[tree.count++];
@@ -133,7 +131,19 @@ static int compare_index_entries(const void *a, const void *b) {
 }
 
 int tree_from_index(ObjectID *id_out) {
-    // TODO: Load index and invoke recursive builder
-    (void)id_out;
-    return -1;
+    Index index;
+    if (index_load(&index) != 0) return -1;
+    if (index.count == 0) return -1;
+
+    IndexEntry **sorted_entries = malloc(index.count * sizeof(IndexEntry *));
+    if (!sorted_entries) return -1;
+
+    for (int i = 0; i < index.count; i++)
+        sorted_entries[i] = &index.entries[i];
+
+    qsort(sorted_entries, index.count, sizeof(IndexEntry *), compare_index_entries);
+
+    int rc = write_tree_recursive(sorted_entries, index.count, "", id_out);
+    free(sorted_entries);
+    return rc;
 }
