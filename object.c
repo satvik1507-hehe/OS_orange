@@ -46,7 +46,6 @@ int object_exists(const ObjectID *id) {
 }
 
 int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out) {
-    // Step 1: Build the header string
     const char *type_str;
     switch (type) {
         case OBJ_BLOB:   type_str = "blob";   break;
@@ -57,9 +56,8 @@ int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out
 
     char header[64];
     int header_len = sprintf(header, "%s %zu", type_str, len);
-    header_len++; // include null terminator
+    header_len++;
 
-    // Step 2: Build full object and compute hash
     size_t full_len = header_len + len;
     uint8_t *full_object = malloc(full_len);
     if (!full_object) return -1;
@@ -69,15 +67,44 @@ int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out
 
     compute_hash(full_object, full_len, id_out);
 
-    // Step 3: Deduplication
     if (object_exists(id_out)) {
         free(full_object);
         return 0;
     }
 
-    // TODO: Write to disk (temp file + rename)
+    // Create shard directory
+    char hex[HASH_HEX_SIZE + 1];
+    hash_to_hex(id_out, hex);
+    char shard_dir[512];
+    snprintf(shard_dir, sizeof(shard_dir), "%s/%.2s", OBJECTS_DIR, hex);
+    mkdir(shard_dir, 0755);
+
+    // Atomic write: temp file → fsync → rename
+    char final_path[512];
+    object_path(id_out, final_path, sizeof(final_path));
+    char tmp_path[520];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", final_path);
+
+    int fd = open(tmp_path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (fd < 0) { free(full_object); return -1; }
+
+    ssize_t written = write(fd, full_object, full_len);
     free(full_object);
-    return -1;
+    if (written < 0 || (size_t)written != full_len) {
+        close(fd); unlink(tmp_path); return -1;
+    }
+
+    fsync(fd);
+    close(fd);
+
+    if (rename(tmp_path, final_path) != 0) {
+        unlink(tmp_path); return -1;
+    }
+
+    int dir_fd = open(shard_dir, O_RDONLY);
+    if (dir_fd >= 0) { fsync(dir_fd); close(dir_fd); }
+
+    return 0;
 }
 
 int object_read(const ObjectID *id, ObjectType *type_out, void **data_out, size_t *len_out) {
