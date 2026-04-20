@@ -1,13 +1,4 @@
 // object.c — Content-addressable object store
-//
-// Every piece of data (file contents, directory listings, commits) is stored
-// as an "object" named by its SHA-256 hash. Objects are stored under
-// .pes/objects/XX/YYYYYY... where XX is the first two hex characters of the
-// hash (directory sharding).
-//
-// PROVIDED functions: compute_hash, object_path, object_exists, hash_to_hex, hex_to_hash
-// TODO functions:     object_write, object_read
-
 #include "pes.h"
 #include <string.h>
 #include <openssl/evp.h>
@@ -15,8 +6,6 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
-
-// ─── PROVIDED ────────────────────────────────────────────────────────────────
 
 void hash_to_hex(const ObjectID *id, char *hex_out) {
     for (int i = 0; i < HASH_SIZE; i++) {
@@ -56,11 +45,38 @@ int object_exists(const ObjectID *id) {
     return access(path, F_OK) == 0;
 }
 
-// ─── TODO: Implement these ──────────────────────────────────────────────────
-
 int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out) {
-    // TODO: Implement
-    (void)type; (void)data; (void)len; (void)id_out;
+    // Step 1: Build the header string
+    const char *type_str;
+    switch (type) {
+        case OBJ_BLOB:   type_str = "blob";   break;
+        case OBJ_TREE:   type_str = "tree";   break;
+        case OBJ_COMMIT: type_str = "commit"; break;
+        default: return -1;
+    }
+
+    char header[64];
+    int header_len = sprintf(header, "%s %zu", type_str, len);
+    header_len++; // include null terminator
+
+    // Step 2: Build full object and compute hash
+    size_t full_len = header_len + len;
+    uint8_t *full_object = malloc(full_len);
+    if (!full_object) return -1;
+
+    memcpy(full_object, header, header_len);
+    memcpy(full_object + header_len, data, len);
+
+    compute_hash(full_object, full_len, id_out);
+
+    // Step 3: Deduplication
+    if (object_exists(id_out)) {
+        free(full_object);
+        return 0;
+    }
+
+    // TODO: Write to disk (temp file + rename)
+    free(full_object);
     return -1;
 }
 
